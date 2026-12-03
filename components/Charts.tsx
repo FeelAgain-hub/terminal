@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   ResponsiveContainer, 
   AreaChart, 
@@ -21,6 +21,20 @@ interface OutcomesChartsProps {
 }
 
 export const OutcomesCharts: React.FC<OutcomesChartsProps> = ({ symptomData, outcomeTrend }) => {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  if (!mounted) {
+    return (
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="h-[372px] w-full bg-[#050A15] border border-white/10 animate-pulse rounded-xl" />
+        <div className="h-[372px] w-full bg-[#050A15] border border-white/10 animate-pulse rounded-xl" />
+      </div>
+    );
+  }
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
       <div className="bg-[#050A15] border border-white/10 p-6 rounded-xl">
@@ -115,6 +129,15 @@ export const OutcomesCharts: React.FC<OutcomesChartsProps> = ({ symptomData, out
 const COLORS = ['#F59E0B', '#00F5FF', '#00FF66', '#475569'];
 
 export const FundingPieChart: React.FC<{ data: { name: string; value: number }[] }> = ({ data }) => {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  if (!mounted) {
+    return <div className="h-[300px] w-full bg-white/5 animate-pulse rounded-xl" />;
+  }
+
   return (
     <ResponsiveContainer width="100%" height="100%">
       <PieChart>

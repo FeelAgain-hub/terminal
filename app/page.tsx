@@ -1,31 +1,50 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
-import dynamic from 'next/dynamic';
-import { Activity, ArrowRight, CheckCircle2, ChevronRight, LayoutDashboard, ShieldCheck, Users, Wallet, Landmark } from 'lucide-react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import Image from 'next/image';
+import type { User } from 'firebase/auth';
+import {
+  Activity,
+  ArrowRight,
+  CheckCircle2,
+  ChevronRight,
+  FileSpreadsheet,
+  FileText,
+  LayoutDashboard,
+  ShieldCheck,
+  ShieldAlert,
+  Users,
+  Wallet,
+  Landmark,
+} from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { FormattedValue } from '@/components/FormattedValue';
 import { FlipNumber } from '@/components/FlipNumber';
 import { INITIAL_TRANSACTIONS, INITIAL_CLINICIANS, SYMPTOM_DATA, OUTCOME_TREND } from '@/lib/data';
+import { OutcomesCharts, FundingPieChart } from '@/components/Charts';
+import ClinicianRegistry from '@/components/Registry';
+import ExecutiveBriefing from '@/components/ExecutiveBriefing';
+import WorkspaceHub from '@/components/WorkspaceHub';
+import GoogleSignInButton from '@/components/GoogleSignInButton';
+import {
+  initAuth,
+  googleSignIn,
+  logout,
+  clearAccessToken,
+} from '@/lib/google-auth';
 
-// Dynamic imports for performance optimization
-const OutcomesCharts = dynamic(() => import('@/components/Charts').then(mod => mod.OutcomesCharts), {
-  loading: () => <div className="h-[300px] w-full bg-white/5 animate-pulse rounded-xl" />,
-  ssr: false
-});
-
-const FundingPieChart = dynamic(() => import('@/components/Charts').then(mod => mod.FundingPieChart), {
-  loading: () => <div className="h-[300px] w-full bg-white/5 animate-pulse rounded-xl" />,
-  ssr: false
-});
-
-const ClinicianRegistry = dynamic(() => import('@/components/Registry'), {
-  loading: () => <div className="h-[400px] w-full bg-white/5 animate-pulse rounded-xl" />,
-  ssr: false
-});
+type ModuleId =
+  | 'executive'
+  | 'workspace'
+  | 'nbu'
+  | 'funds'
+  | 'overview'
+  | 'registry'
+  | 'outcomes'
+  | 'compliance';
 
 export default function Page() {
-  const [activeModule, setActiveModule] = useState<'overview' | 'funds' | 'registry' | 'outcomes' | 'compliance' | 'nbu'>('nbu');
+  const [activeModule, setActiveModule] = useState<ModuleId>('executive');
   const [expandedTxId, setExpandedTxId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   
@@ -37,19 +56,83 @@ export default function Page() {
   const [isSlider2Moved, setIsSlider2Moved] = useState(false);
   const [isAnimatingSlider2, setIsAnimatingSlider2] = useState(false);
   const [fallbackLevel, setFallbackLevel] = useState<number | null>(null);
+  const [liveSessions, setLiveSessions] = useState<number | null>(null);
+
+  // Google Workspace Auth State (access token stored strictly in memory)
+  const [workspaceUser, setWorkspaceUser] = useState<User | null>(null);
+  const [workspaceToken, setWorkspaceToken] = useState<string | null>(null);
+  const [needsAuth, setNeedsAuth] = useState<boolean>(true);
+  const [isLoggingIn, setIsLoggingIn] = useState<boolean>(false);
 
   useEffect(() => {
-    // Fetch metrics from our new fallback API
-    fetch('/api/metrics')
-      .then(res => res.json())
-      .then(data => {
-        if (data && data.level) {
-          setFallbackLevel(data.level);
-          // Optionally update base metrics with real data if needed
-          // setMetrics(prev => ({ ...prev, disbursed: data.paid, beneficiaries: data.sessions }));
+    const unsubscribe = initAuth(
+      (user, token) => {
+        setWorkspaceUser(user);
+        setWorkspaceToken(token);
+        setNeedsAuth(false);
+      },
+      (user) => {
+        setWorkspaceUser(user);
+        setWorkspaceToken(null);
+        setNeedsAuth(true);
+      }
+    );
+    return () => unsubscribe();
+  }, []);
+
+  const handleWorkspaceSignIn = useCallback(async () => {
+    setIsLoggingIn(true);
+    try {
+      const result = await googleSignIn();
+      if (result) {
+        setWorkspaceUser(result.user);
+        setWorkspaceToken(result.accessToken);
+        setNeedsAuth(false);
+      }
+    } catch (err) {
+      console.error('Google sign-in failed:', err);
+    } finally {
+      setIsLoggingIn(false);
+    }
+  }, []);
+
+  const handleWorkspaceSignOut = useCallback(async () => {
+    await logout();
+    setWorkspaceUser(null);
+    setWorkspaceToken(null);
+    setNeedsAuth(true);
+  }, []);
+
+  const handleRequireReauth = useCallback(() => {
+    clearAccessToken();
+    setWorkspaceToken(null);
+    setNeedsAuth(true);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const loadMetrics = async () => {
+      try {
+        const res = await fetch('/api/metrics');
+        const contentType = res.headers.get('content-type') || '';
+        if (!res.ok || !contentType.includes('application/json')) {
+          return;
         }
-      })
-      .catch(err => console.error("Failed to fetch metrics:", err));
+        const data = await res.json();
+        if (active && data && data.level) {
+          setFallbackLevel(data.level);
+          if (typeof data.sessions === 'number') {
+            setLiveSessions(data.sessions);
+          }
+        }
+      } catch {
+        // Keep default fallback projection silently if rate-limited or offline
+      }
+    };
+    loadMetrics();
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -190,38 +273,86 @@ export default function Page() {
     }));
   }, [simulationResults]);
 
+  const briefingMarkdown = useMemo(() => {
+    return [
+      '# FEEL Again — Executive Banking Briefing',
+      '',
+      'Source Telemetry: https://dashboard.feelagain.me',
+      'Consortium Portal: https://feelagain.me',
+      '',
+      '## Key Executive Metrics',
+      '- WHO Economic Multiplier: 1:3 to 1:10 ($8B-$28B/yr LSE GDP shield)',
+      '- Administrative Overhead Compression: 30%+ legacy down to 3%-7% transaction fee',
+      '- Bank Escrow Detinization: EUR 48M-64M annual shadow flow; 10,000+ FOP accounts',
+      '- Capacity Scale: ~100,000/yr (1% baseline) to 500,000+/yr (15% of 38,000+ trained reserve)',
+      '- Composite MWI Trajectory: 12/100 crisis baseline to 85/100 projected',
+      '- World Bank / EBRD Guarantees: EUR 250M transition to outcome-verified Social Impact Bonds',
+      '',
+      '## Critical Fact-Checking & Data Origin',
+      'Baseline Facts: $417M annual MHPSS funding lacks unified tracking; 4,000 clinicians * 25 patients/wk = 100,000/yr across 9.6M estimated need; $5M consortium CapEx sunk ($0.00 state infrastructure cost); 20 psychologists trained at EUR 90,000 produce 3,000 pro-bono hours (250 beneficiaries at 12 sessions = EUR 360/beneficiary vs EUR 800 WHO standard). Live metrics mirror https://dashboard.feelagain.me.',
+      'Conservative Assumptions: 15% routing of 38,000+ UNICEF/WHO-trained reserve (500k+ capacity) and 50% conversion of 5,000-8,000 shadow practitioners into formal FOP escrow accounts (10,000+ accounts).',
+      '',
+      '## Strategic Recommendation',
+      '1. Commercial Banks: Deploy dedicated MHPSS escrow and FOP settlement rails to formalize EUR 48M-64M annual flow and meet Veterans Financial Inclusion Charter KPIs.',
+      '2. National Bank of Ukraine (NBU): Institutionalize anonymized MHEI data custody correlating settlement velocity with PHQ-9/GAD-7 clinical deltas.',
+      '3. IFIs (EBRD / World Bank): Attach immutable blockchain outcome audits (Solana/Quoroom) to EUR 250M recovery guarantees.',
+      '',
+      `Active Simulator Snapshot: ${Math.round(simulationResults.totalBeneficiaries)} beneficiaries, EUR ${Math.round(simulationResults.userContribution).toLocaleString()} sponsor contribution (${calcMixedRate}% share), ${calcPsychologists} psychologists trained.`,
+      'Full documentation: https://feelagain.me | Live telemetry: https://dashboard.feelagain.me',
+    ].join('\n');
+  }, [simulationResults, calcMixedRate, calcPsychologists]);
+
   return (
-    <main className="min-h-screen bg-[#0F2B46] text-slate-300 font-sans selection:bg-[#D4A017] selection:text-[#0F2B46]">
+    <div className="min-h-screen bg-[#0F2B46] text-slate-300 font-sans selection:bg-[#D4A017] selection:text-[#0F2B46]">
       <div className="h-screen flex flex-col bg-[#0F2B46]">
         {/* Terminal Header */}
-        <header className="flex items-center justify-between px-4 md:px-6 py-3 border-b border-white/10 bg-[#050A15]">
+        <header className="flex flex-wrap items-center justify-between gap-3 px-4 md:px-6 py-3 border-b border-white/10 bg-[#050A15]">
           <div className="flex items-center gap-3 md:gap-4">
             <div className="flex items-center gap-2">
-              <img src="/FEEL_logo_dark.svg" alt="FEEL Again" className="h-6 w-auto" />
+              <Image src="/FEEL_logo_dark.svg" alt="FEEL Again" width={24} height={24} className="h-6 w-auto" referrerPolicy="no-referrer" />
             </div>
-            <div className="hidden lg:flex items-center gap-4 pl-4 border-l border-white/10">
-              <div className="flex items-center gap-2">
-                <div className="w-1.5 h-1.5 rounded-full bg-[#2A9D8F] animate-pulse" />
-                <span className="text-[10px] font-mono text-slate-500 uppercase">Status: Live</span>
-              </div>
-              <div className="text-[10px] font-mono text-slate-500 uppercase">Network: Secure</div>
-              <div className="text-[10px] font-mono text-slate-600 uppercase">Last Updated: 2026-03-25 11:12:41</div>
+            <div className="hidden lg:flex items-center gap-4 pl-4 border-l border-white/10 text-[11px] font-mono text-slate-400 uppercase tabular-nums">
+              <a
+                href="https://dashboard.feelagain.me"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-slate-300 hover:text-[#00F5FF] transition-colors"
+              >
+                dashboard.feelagain.me
+              </a>
+              <span className="text-slate-600">·</span>
+              <span>DATA SOURCE: <span className="text-[#D4A017]">{fallbackLevel ? `LEVEL ${fallbackLevel}` : 'SYNCING'}</span></span>
+              <span className="text-slate-600">·</span>
+              <span>REGION: <span className="text-[#D4A017]">UA_WEST</span></span>
             </div>
           </div>
-          <div className="flex items-center gap-3 md:gap-4 text-[10px] md:text-xs font-mono text-slate-400">
-            <span className="hidden sm:inline">DATA SOURCE: <span className="text-[#D4A017]">{fallbackLevel ? `LEVEL ${fallbackLevel}` : 'SYNCING...'}</span></span>
-            <span className="hidden sm:inline">UPTIME: <span className="text-[#2A9D8F]">99.9%</span></span>
-            <span>REGION: <span className="text-[#D4A017]">UA_WEST</span></span>
+
+          <div className="flex items-center gap-3">
+            {needsAuth || !workspaceToken ? (
+              <GoogleSignInButton onClick={handleWorkspaceSignIn} disabled={isLoggingIn} />
+            ) : (
+              <button
+                type="button"
+                onClick={() => setActiveModule('workspace')}
+                className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-mono text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{workspaceUser?.email || 'Workspace Connected'}</span>
+                <span className="sm:hidden">Workspace</span>
+              </button>
+            )}
           </div>
         </header>
 
         {/* Terminal Body */}
         <div className="flex-1 flex overflow-hidden">
           {/* Sidebar - Hidden on small mobile, scrollable on others */}
-          <aside className="hidden md:flex w-64 border-r border-white/10 bg-[#050A15]/50 p-4 flex-col gap-2 overflow-y-auto">
-            <div className="text-xs font-bold text-slate-500 tracking-widest uppercase mb-4 px-2">Modules</div>
+          <aside className="hidden md:flex relative z-30 shrink-0 w-64 border-r border-white/10 bg-[#050A15]/50 p-4 flex-col gap-1.5 overflow-y-auto">
+            <div className="text-[11px] font-mono font-semibold text-slate-500 tracking-widest uppercase mb-3 px-2">Briefing Modules</div>
             {[
-              { id: 'nbu', icon: Landmark, label: 'NBU Economic Index' },
+              { id: 'executive', icon: FileText, label: 'Executive Briefing' },
+              { id: 'workspace', icon: FileSpreadsheet, label: 'Google Workspace' },
+              { id: 'nbu', icon: Landmark, label: 'NBU As-Is / To-Be' },
               { id: 'funds', icon: Wallet, label: 'Contribution' },
               { id: 'overview', icon: LayoutDashboard, label: 'Overview' },
               { id: 'registry', icon: Users, label: 'Clinician Registry' },
@@ -230,14 +361,15 @@ export default function Page() {
             ].map((mod) => (
               <button 
                 key={mod.id}
-                onClick={() => setActiveModule(mod.id as 'overview' | 'funds' | 'registry' | 'outcomes' | 'compliance' | 'nbu')}
-                className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium border transition-all duration-200 hover:scale-[1.02] active:scale-[0.98] ${
+                type="button"
+                onClick={() => setActiveModule(mod.id as ModuleId)}
+                className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium border transition-colors duration-150 cursor-pointer ${
                   activeModule === mod.id 
-                    ? 'bg-[#D4A017]/10 text-[#D4A017] border-[#D4A017]/20 shadow-[0_0_10px_rgba(212,160,23,0.1)]' 
-                    : 'text-slate-400 hover:text-white hover:bg-white/5 hover:border-white/10 border-transparent'
+                    ? 'bg-[#D4A017]/10 text-[#D4A017] border-[#D4A017]/30' 
+                    : 'text-slate-400 hover:text-white hover:bg-white/5 border-transparent'
                 }`}
               >
-                <mod.icon className="w-4 h-4" /> {mod.label}
+                <mod.icon className="w-4 h-4 shrink-0" /> {mod.label}
               </button>
             ))}
           </aside>
@@ -245,17 +377,18 @@ export default function Page() {
           {/* Mobile Nav - Visible only on small screens */}
           <div className="md:hidden fixed bottom-0 left-0 right-0 bg-[#050A15] border-t border-white/10 z-50 flex justify-around p-2">
             {[
+              { id: 'executive', icon: FileText },
+              { id: 'workspace', icon: FileSpreadsheet },
               { id: 'nbu', icon: Landmark },
               { id: 'funds', icon: Wallet },
               { id: 'overview', icon: LayoutDashboard },
               { id: 'registry', icon: Users },
-              { id: 'outcomes', icon: Activity },
-              { id: 'compliance', icon: ShieldCheck },
             ].map((mod) => (
               <button 
                 key={mod.id}
-                onClick={() => setActiveModule(mod.id as 'overview' | 'funds' | 'registry' | 'outcomes' | 'compliance' | 'nbu')}
-                className={`p-2 rounded-lg transition-all duration-200 hover:scale-110 active:scale-90 ${
+                type="button"
+                onClick={() => setActiveModule(mod.id as ModuleId)}
+                className={`p-2 rounded-lg transition-colors cursor-pointer ${
                   activeModule === mod.id ? 'text-[#D4A017] bg-[#D4A017]/10' : 'text-slate-500 hover:text-slate-300'
                 }`}
               >
@@ -265,9 +398,37 @@ export default function Page() {
           </div>
 
           {/* Main Content */}
-          <main className="flex-1 p-4 md:p-6 overflow-y-auto pb-20 md:pb-6">
+          <main className="flex-1 p-4 md:p-8 overflow-y-auto pb-24 md:pb-10">
             <div className="max-w-6xl mx-auto space-y-6">
-              
+
+              {activeModule === 'executive' && (
+                <ExecutiveBriefing
+                  fallbackLevel={fallbackLevel}
+                  liveSessions={liveSessions}
+                  onOpenWorkspace={() => setActiveModule('workspace')}
+                  onOpenCalculator={() => setActiveModule('funds')}
+                  onOpenMatrix={() => setActiveModule('nbu')}
+                />
+              )}
+
+              {activeModule === 'workspace' && (
+                <WorkspaceHub
+                  user={workspaceUser}
+                  accessToken={workspaceToken}
+                  needsAuth={needsAuth}
+                  isLoggingIn={isLoggingIn}
+                  onSignIn={handleWorkspaceSignIn}
+                  onSignOut={handleWorkspaceSignOut}
+                  onRequireReauth={handleRequireReauth}
+                  simulationInputs={{
+                    beneficiaries: calcBeneficiaries,
+                    psychologists: calcPsychologists,
+                    mixedRate: calcMixedRate,
+                  }}
+                  briefingMarkdown={briefingMarkdown}
+                />
+              )}
+
               {activeModule === 'overview' && (
                 <>
                   {/* Top Metrics */}
@@ -887,6 +1048,42 @@ export default function Page() {
                       </div>
                     </div>
 
+                    {/* Executive Visuals - Arm's Length Readability */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
+                      {/* Visual 1: ROI */}
+                      <div className="bg-[#050A15] border border-[#D4A017]/30 p-6 rounded-xl relative overflow-hidden flex flex-col justify-center items-center text-center shadow-[0_0_30px_rgba(212,160,23,0.05)]">
+                        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-[#D4A017]/10 via-transparent to-transparent opacity-50" />
+                        <div className="text-[10px] text-[#D4A017] font-bold uppercase tracking-widest mb-3 z-10">Економічний Мультиплікатор (WHO)</div>
+                        <div className="text-6xl font-mono font-bold text-white mb-2 z-10 tracking-tighter">1:<span className="text-[#D4A017]">10</span></div>
+                        <div className="text-xs text-slate-400 z-10 max-w-[200px] leading-relaxed">Кожен $1 інвестицій попереджує $10 економічних втрат</div>
+                      </div>
+
+                      {/* Visual 2: Overhead Reduction */}
+                      <div className="bg-[#050A15] border border-[#00FF66]/30 p-6 rounded-xl relative overflow-hidden flex flex-col justify-center items-center text-center shadow-[0_0_30px_rgba(0,255,102,0.05)]">
+                        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-[#00FF66]/10 via-transparent to-transparent opacity-50" />
+                        <div className="text-[10px] text-[#00FF66] font-bold uppercase tracking-widest mb-3 z-10">Оптимізація Накладних Витрат</div>
+                        <div className="flex items-center justify-center gap-6 mb-2 z-10">
+                          <div className="flex flex-col items-center">
+                            <div className="text-4xl font-mono font-bold text-red-500/50 line-through decoration-red-500 decoration-4">30%</div>
+                            <div className="text-[10px] text-slate-500 mt-1 uppercase">Поточні</div>
+                          </div>
+                          <ArrowRight className="w-6 h-6 text-slate-600 mb-4" />
+                          <div className="flex flex-col items-center">
+                            <div className="text-6xl font-mono font-bold text-[#00FF66] tracking-tighter">3%</div>
+                            <div className="text-[10px] text-slate-400 mt-1 uppercase">FEEL Again</div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Visual 3: Shadow Economy */}
+                      <div className="bg-[#050A15] border border-[#00F5FF]/30 p-6 rounded-xl relative overflow-hidden flex flex-col justify-center items-center text-center shadow-[0_0_30px_rgba(0,245,255,0.05)]">
+                        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-[#00F5FF]/10 via-transparent to-transparent opacity-50" />
+                        <div className="text-[10px] text-[#00F5FF] font-bold uppercase tracking-widest mb-3 z-10">Детінізація Сектору (Bank Escrow)</div>
+                        <div className="text-5xl font-mono font-bold text-white mb-2 z-10 tracking-tighter">+<span className="text-[#00F5FF]">€64<span className="text-3xl">M</span></span></div>
+                        <div className="text-xs text-slate-400 z-10 max-w-[200px] leading-relaxed">Щорічний грошовий потік, що повертається в банки</div>
+                      </div>
+                    </div>
+
                     {/* Stakeholder Matrix */}
                     <div className="space-y-6">
                       
@@ -903,7 +1100,11 @@ export default function Page() {
                             <div className="space-y-4">
                               <div>
                                 <div className="text-3xl font-mono text-white">1% <span className="text-sm text-slate-500">покриття</span></div>
-                                <div className="text-xs text-slate-400 mt-1">~100k осіб на рік при потребі 9.6M</div>
+                                <div className="flex gap-1 mt-2">
+                                  <div className="h-1.5 w-[5%] bg-red-500 rounded-full" />
+                                  <div className="h-1.5 w-[95%] bg-white/10 rounded-full" />
+                                </div>
+                                <div className="text-xs text-slate-400 mt-2">~100k осіб на рік при потребі 9.6M</div>
                               </div>
                               <p className="text-sm text-slate-300 leading-relaxed">
                                 $417M щорічного фінансування без інтегрованого трекінгу. Структурна неможливість: 4000 фахівців × 25 пацієнтів/тиждень = 100,000/рік. Навчання нових кадрів не закриває розрив. Тіньовий сектор (5-8 тис. практиків) не сплачує податки.
@@ -916,7 +1117,11 @@ export default function Page() {
                             <div className="space-y-4">
                               <div>
                                 <div className="text-3xl font-mono text-[#00F5FF]">500k+ <span className="text-sm text-slate-500">покриття</span></div>
-                                <div className="text-xs text-slate-400 mt-1">Вартість інфраструктури для держави: $0.00</div>
+                                <div className="flex gap-1 mt-2">
+                                  <div className="h-1.5 w-[25%] bg-[#00F5FF] rounded-full shadow-[0_0_10px_rgba(0,245,255,0.5)]" />
+                                  <div className="h-1.5 w-[75%] bg-[#00F5FF]/20 rounded-full" />
+                                </div>
+                                <div className="text-xs text-slate-400 mt-2">Вартість інфраструктури для держави: $0.00</div>
                               </div>
                               <p className="text-sm text-slate-300 leading-relaxed">
                                 Цифрова шина об&apos;єднує 38,000+ навчених (UNICEF/WHO) фахівців та приватну практику. Формалізація ринку, зростання податкових надходжень. Замінює 30%+ накладних витрат на 3-7% транзакційної комісії.
@@ -942,7 +1147,11 @@ export default function Page() {
                             <div className="space-y-4">
                               <div>
                                 <div className="text-3xl font-mono text-white">€48-64M <span className="text-sm text-slate-500">втрат</span></div>
-                                <div className="text-xs text-slate-400 mt-1">Транзакції проходять поза банками (готівка/P2P)</div>
+                                <div className="flex gap-1 mt-2 items-center">
+                                  <div className="h-1.5 w-[80%] bg-red-500/50 rounded-full" />
+                                  <span className="text-[10px] text-slate-500">Тіньовий обіг</span>
+                                </div>
+                                <div className="text-xs text-slate-400 mt-2">Транзакції проходять поза банками (готівка/P2P)</div>
                               </div>
                               <p className="text-sm text-slate-300 leading-relaxed">
                                 Декларативна участь у Хартії фінансової інклюзії ветеранів без технічних інструментів реалізації. Відсутність MHPSS-compliance для покращення скорингу.
@@ -955,7 +1164,11 @@ export default function Page() {
                             <div className="space-y-4">
                               <div>
                                 <div className="text-3xl font-mono text-[#00F5FF]">10,000+ <span className="text-sm text-slate-500">нових ФОП</span></div>
-                                <div className="text-xs text-slate-400 mt-1">Дешеві пасиви від донорських фондів</div>
+                                <div className="flex gap-1 mt-2 items-center">
+                                  <div className="h-1.5 w-[80%] bg-[#00F5FF] rounded-full shadow-[0_0_10px_rgba(0,245,255,0.5)]" />
+                                  <span className="text-[10px] text-[#00F5FF]/70">В банківську систему</span>
+                                </div>
+                                <div className="text-xs text-slate-400 mt-2">Дешеві пасиви від донорських фондів</div>
                               </div>
                               <p className="text-sm text-slate-300 leading-relaxed">
                                 Регулярний потік мікротранзакцій на escrow-рахунки банків-партнерів. Ready-made виконання зобов&apos;язань Хартії з KPI для ЄБРР.
@@ -980,8 +1193,8 @@ export default function Page() {
                             <div className="text-[10px] text-red-400 font-bold uppercase tracking-widest mb-4">Стан As-Is (Бездіяльність)</div>
                             <div className="space-y-4">
                               <div>
-                                <div className="text-3xl font-mono text-white">Сліпа зона <span className="text-sm text-slate-500">в даних</span></div>
-                                <div className="text-xs text-slate-400 mt-1">Деградація людського капіталу не квантифікується</div>
+                                <div className="text-3xl font-mono text-white flex items-center gap-2">Сліпа зона <ArrowRight className="w-5 h-5 text-red-500 rotate-45" /></div>
+                                <div className="text-xs text-slate-400 mt-2">Деградація людського капіталу не квантифікується</div>
                               </div>
                               <p className="text-sm text-slate-300 leading-relaxed">
                                 Відсутність даних про вплив ментального здоров&apos;я на макроекономіку. Неможливість врахувати втрати продуктивності у ВВП-моделях.
@@ -993,8 +1206,8 @@ export default function Page() {
                             <div className="text-[10px] text-[#00F5FF] font-bold uppercase tracking-widest mb-4">Стан To-Be (Імплементація)</div>
                             <div className="space-y-4">
                               <div>
-                                <div className="text-3xl font-mono text-[#00F5FF]">Data Custodian <span className="text-sm text-slate-500">MHEI</span></div>
-                                <div className="text-xs text-slate-400 mt-1">Випереджаючий індикатор економічного здоров&apos;я</div>
+                                <div className="text-3xl font-mono text-[#00F5FF] flex items-center gap-2">Data Custodian <ArrowRight className="w-5 h-5 text-[#00F5FF] -rotate-45" /></div>
+                                <div className="text-xs text-slate-400 mt-2">Випереджаючий індикатор економічного здоров&apos;я</div>
                               </div>
                               <p className="text-sm text-slate-300 leading-relaxed">
                                 НБУ отримує Mental Health Economic Index (MHEI). Анонімізована агрегація транзакцій дозволяє бачити кореляцію між MHPSS-інтервенціями, продуктивністю та кредитним ризиком.
@@ -1019,8 +1232,11 @@ export default function Page() {
                             <div className="text-[10px] text-red-400 font-bold uppercase tracking-widest mb-4">Стан As-Is (Бездіяльність)</div>
                             <div className="space-y-4">
                               <div>
-                                <div className="text-3xl font-mono text-white">€250M <span className="text-sm text-slate-500">гарантій</span></div>
-                                <div className="text-xs text-slate-400 mt-1">Не мають верифікованого MHPSS-компоненту</div>
+                                <div className="text-3xl font-mono text-white flex items-center gap-2">
+                                  <ShieldAlert className="w-6 h-6 text-red-500/50" />
+                                  €250M
+                                </div>
+                                <div className="text-xs text-slate-400 mt-2">Не мають верифікованого MHPSS-компоненту</div>
                               </div>
                               <p className="text-sm text-slate-300 leading-relaxed">
                                 Гуманітарні проєкти фінансують процеси (inputs), а не результати (outcomes). Відсутність інструменту для аудиту ефективності витрат на відновлення.
@@ -1032,8 +1248,11 @@ export default function Page() {
                             <div className="text-[10px] text-[#00F5FF] font-bold uppercase tracking-widest mb-4">Стан To-Be (Імплементація)</div>
                             <div className="space-y-4">
                               <div>
-                                <div className="text-3xl font-mono text-[#00F5FF]">1:3-10 <span className="text-sm text-slate-500">ROI (WHO)</span></div>
-                                <div className="text-xs text-slate-400 mt-1">Запуск Social Impact Bonds</div>
+                                <div className="text-3xl font-mono text-[#00F5FF] flex items-center gap-2">
+                                  <ShieldCheck className="w-6 h-6 text-[#00F5FF]" />
+                                  100% Audit
+                                </div>
+                                <div className="text-xs text-slate-400 mt-2">Запуск Social Impact Bonds</div>
                               </div>
                               <p className="text-sm text-slate-300 leading-relaxed">
                                 MHPSS стає обов&apos;язковим компонентом інфраструктурних кредитів. Платформа забезпечує 100% відстежуваність транзакцій (blockchain-реєстр) для outcome-based платежів.
@@ -1206,6 +1425,6 @@ export default function Page() {
             </div>
           </footer>
         </div>
-      </main>
+      </div>
     );
   }
