@@ -2,16 +2,7 @@
 
 import React from 'react';
 import { ShieldCheck } from 'lucide-react';
-
-interface Clinician {
-  id: string;
-  name: string;
-  spec: string;
-  ver: string;
-  sessions: number;
-  status: string;
-  advanced?: boolean;
-}
+import type { Clinician } from '@/lib/data';
 
 interface RegistryProps {
   clinicians: Clinician[];

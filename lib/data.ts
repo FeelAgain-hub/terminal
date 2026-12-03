@@ -41,7 +41,17 @@ export const INITIAL_TRANSACTIONS = [
   }
 ];
 
-export const INITIAL_CLINICIANS = [
+export interface Clinician {
+  id: string;
+  name: string;
+  spec: string;
+  ver: string;
+  sessions: number;
+  status: string;
+  advanced?: boolean;
+}
+
+export const INITIAL_CLINICIANS: Clinician[] = [
   { id: 'UA-MED-8492', name: 'Dr. Olena Kovalenko', spec: 'PTSD Specialist', ver: 'DIIA_VERIFIED', sessions: 1240, status: 'ACTIVE', advanced: true },
   { id: 'UA-MED-1104', name: 'Dr. Serhiy Morozov', spec: 'VR Therapy', ver: 'DIIA_VERIFIED', sessions: 842, status: 'ACTIVE', advanced: true },
   { id: 'UA-MED-9932', name: 'Dr. Iryna Shevchenko', spec: 'CBT Expert', ver: 'DIIA_VERIFIED', sessions: 2150, status: 'ACTIVE' },

@@ -17,6 +17,7 @@ import {
 import {
   ArrowUpRight,
   ExternalLink,
+  FileDown,
   FileSpreadsheet,
   FolderOpen,
   ShieldCheck,
@@ -30,6 +31,8 @@ interface ExecutiveBriefingProps {
   onOpenWorkspace: () => void;
   onOpenCalculator: () => void;
   onOpenMatrix: () => void;
+  onExportPdf: () => Promise<void> | void;
+  isExportingPdf?: boolean;
 }
 
 const ROI_SERIES = [
@@ -81,6 +84,8 @@ export default function ExecutiveBriefing({
   onOpenWorkspace,
   onOpenCalculator,
   onOpenMatrix,
+  onExportPdf,
+  isExportingPdf = false,
 }: ExecutiveBriefingProps) {
   const [mounted, setMounted] = useState(false);
   const [pinnedCards, setPinnedCards] = useState<Record<string, boolean>>({});
@@ -380,6 +385,15 @@ export default function ExecutiveBriefing({
               </a>
               <button
                 type="button"
+                disabled={isExportingPdf}
+                onClick={onExportPdf}
+                className="inline-flex items-center gap-2 rounded-lg border border-white/20 bg-white/5 px-4 py-2.5 text-xs font-semibold text-white hover:bg-white/10 cursor-pointer transition-colors disabled:opacity-50"
+              >
+                <FileDown className="h-3.5 w-3.5 text-[#D4A017]" />
+                {isExportingPdf ? 'Generating PDF...' : 'Export Briefing PDF'}
+              </button>
+              <button
+                type="button"
                 onClick={onOpenWorkspace}
                 className="inline-flex items-center gap-2 rounded-lg bg-[#D4A017] px-4 py-2.5 text-xs font-semibold text-[#050A15] hover:bg-[#e5b324] cursor-pointer transition-colors"
               >
@@ -653,13 +667,24 @@ export default function ExecutiveBriefing({
             </a>
             .
           </p>
-          <button
-            type="button"
-            onClick={onOpenWorkspace}
-            className="shrink-0 inline-flex items-center gap-2 rounded-lg border border-[#D4A017]/40 bg-[#D4A017]/10 px-4 py-2 text-xs font-semibold text-[#D4A017] hover:bg-[#D4A017]/20 cursor-pointer"
-          >
-            Export Briefing &amp; Model to Google Workspace
-          </button>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <button
+              type="button"
+              disabled={isExportingPdf}
+              onClick={onExportPdf}
+              className="inline-flex items-center gap-2 rounded-lg border border-white/20 bg-white/5 px-4 py-2 text-xs font-semibold text-white hover:bg-white/10 cursor-pointer disabled:opacity-50"
+            >
+              <FileDown className="h-3.5 w-3.5 text-[#D4A017]" />
+              {isExportingPdf ? 'Generating PDF...' : 'Download PDF Briefing'}
+            </button>
+            <button
+              type="button"
+              onClick={onOpenWorkspace}
+              className="inline-flex items-center gap-2 rounded-lg border border-[#D4A017]/40 bg-[#D4A017]/10 px-4 py-2 text-xs font-semibold text-[#D4A017] hover:bg-[#D4A017]/20 cursor-pointer"
+            >
+              Export Briefing &amp; Model to Google Workspace
+            </button>
+          </div>
         </div>
       </section>
     </div>

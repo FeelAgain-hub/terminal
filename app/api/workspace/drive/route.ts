@@ -18,9 +18,29 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const query = (searchParams.get('q') || '').trim();
   const fileId = (searchParams.get('fileId') || '').trim();
+  const download = searchParams.get('download') === '1';
   const pageSize = Math.min(Math.max(Number(searchParams.get('pageSize') || '15'), 1), 50);
 
   try {
+    if (fileId && download) {
+      const safeId = encodeURIComponent(fileId);
+      const res = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${safeId}?alt=media`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+      if (!res.ok) {
+        const errText = await res.text();
+        return NextResponse.json({ error: errText || 'Failed to download Drive file' }, { status: res.status });
+      }
+      const content = await res.text();
+      if (content.length > 2_000_000) {
+        return NextResponse.json({ error: 'CSV file exceeds 2 MB import limit' }, { status: 413 });
+      }
+      return NextResponse.json({ content });
+    }
+
     if (fileId) {
       const safeId = encodeURIComponent(fileId);
       const res = await fetch(

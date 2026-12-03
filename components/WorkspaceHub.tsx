@@ -13,9 +13,15 @@ import {
   Plus,
   LogOut,
   FileText,
+  FileDown,
+  Upload,
+  Download,
+  Users,
   CheckCircle2,
   AlertCircle,
 } from 'lucide-react';
+import type { Clinician } from '@/lib/data';
+import { parseClinicianCsv, CLINICIAN_CSV_TEMPLATE } from '@/lib/csv';
 import GoogleSignInButton from './GoogleSignInButton';
 import ConfirmActionModal, { PendingConfirmation } from './ConfirmActionModal';
 
@@ -110,6 +116,11 @@ export interface WorkspaceHubProps {
     mixedRate: number;
   };
   briefingMarkdown: string;
+  clinicianCount: number;
+  onImportClinicians: (records: Clinician[], mode: 'merge' | 'replace') => void;
+  onOpenRegistry: () => void;
+  onExportPdf: () => Promise<void> | void;
+  isExportingPdf?: boolean;
 }
 
 function isSafeHttpsUrl(url?: string): url is string {
@@ -178,6 +189,11 @@ export default function WorkspaceHub({
   onRequireReauth,
   simulationInputs,
   briefingMarkdown,
+  clinicianCount,
+  onImportClinicians,
+  onOpenRegistry,
+  onExportPdf,
+  isExportingPdf = false,
 }: WorkspaceHubProps) {
   const [driveFiles, setDriveFiles] = useState<DriveFileItem[]>([]);
   const [driveSearch, setDriveSearch] = useState('');
@@ -196,6 +212,14 @@ export default function WorkspaceHub({
   const [statusMessage, setStatusMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
   );
+
+  // Clinician CSV Import state
+  const [csvSourceName, setCsvSourceName] = useState<string>('');
+  const [csvRecords, setCsvRecords] = useState<Clinician[]>([]);
+  const [csvErrors, setCsvErrors] = useState<string[]>([]);
+  const [csvTotalRows, setCsvTotalRows] = useState<number>(0);
+  const [csvImportMode, setCsvImportMode] = useState<'merge' | 'replace'>('merge');
+  const [loadingCsvDrive, setLoadingCsvDrive] = useState(false);
 
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmation | null>(null);
   const [isMutating, setIsMutating] = useState(false);
@@ -367,6 +391,11 @@ export default function WorkspaceHub({
               loadSpreadsheet(doc.id);
             } else if (doc.mimeType === 'application/vnd.google-apps.form') {
               loadForm(doc.id);
+            } else if (
+              doc.mimeType === 'text/csv' ||
+              doc.name.toLowerCase().endsWith('.csv')
+            ) {
+              loadDriveCsv(doc.id, doc.name);
             }
           }
         })
@@ -379,6 +408,114 @@ export default function WorkspaceHub({
         text: err instanceof Error ? err.message : 'Failed to open Google Picker.',
       });
     }
+  };
+
+  const applyParsedCsvText = useCallback((sourceLabel: string, rawText: string) => {
+    const parsed = parseClinicianCsv(rawText);
+    setCsvSourceName(sourceLabel);
+    setCsvRecords(parsed.records);
+    setCsvErrors(parsed.errors);
+    setCsvTotalRows(parsed.totalRows);
+    if (parsed.records.length > 0) {
+      setStatusMessage({
+        type: 'ok',
+        text: `Parsed ${parsed.records.length} clinician record(s) from "${sourceLabel}". Review and apply to update the registry.`,
+      });
+    } else {
+      setStatusMessage({
+        type: 'err',
+        text: parsed.errors[0] || `No valid clinician records found in "${sourceLabel}".`,
+      });
+    }
+  }, []);
+
+  const handleLocalCsvUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 2_000_000) {
+      setStatusMessage({ type: 'err', text: 'CSV file exceeds 2 MB limit.' });
+      return;
+    }
+    try {
+      const text = await file.text();
+      applyParsedCsvText(file.name, text);
+    } catch (err) {
+      setStatusMessage({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to read CSV file.',
+      });
+    }
+  };
+
+  const loadDriveCsv = useCallback(
+    async (fileId: string, fileName: string) => {
+      if (!accessToken) {
+        onRequireReauth();
+        return;
+      }
+      setLoadingCsvDrive(true);
+      setStatusMessage(null);
+      try {
+        const params = new URLSearchParams({ fileId, download: '1' });
+        const res = await fetch(`/api/workspace/drive?${params.toString()}`, {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          handleApiError(res.status, `Unable to download CSV "${fileName}".`, data);
+          return;
+        }
+        applyParsedCsvText(fileName, typeof data.content === 'string' ? data.content : '');
+      } catch (err) {
+        setStatusMessage({
+          type: 'err',
+          text: err instanceof Error ? err.message : 'Failed to import CSV from Google Drive.',
+        });
+      } finally {
+        setLoadingCsvDrive(false);
+      }
+    },
+    [accessToken, applyParsedCsvText, handleApiError, onRequireReauth]
+  );
+
+  const handleDownloadCsvTemplate = () => {
+    const blob = new Blob([CLINICIAN_CSV_TEMPLATE], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'feelagain-clinician-registry-template.csv';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleApplyCsvToRegistry = () => {
+    if (csvRecords.length === 0) return;
+    if (csvImportMode === 'replace') {
+      setPendingConfirm({
+        title: 'Replace Existing Clinician Registry?',
+        description: `This will replace the current ${clinicianCount} clinician record(s) in the active registry with ${csvRecords.length} record(s) parsed from "${csvSourceName}".`,
+        affectedItems: csvRecords.slice(0, 5).map((r) => `${r.id} · ${r.name} (${r.spec})`),
+        confirmLabel: 'Replace Registry',
+        isDestructive: true,
+        onConfirm: () => {
+          onImportClinicians(csvRecords, 'replace');
+          setStatusMessage({
+            type: 'ok',
+            text: `Clinician Registry replaced with ${csvRecords.length} imported record(s).`,
+          });
+        },
+      });
+      return;
+    }
+
+    onImportClinicians(csvRecords, 'merge');
+    setStatusMessage({
+      type: 'ok',
+      text: `Merged ${csvRecords.length} clinician record(s) into the registry.`,
+    });
   };
 
   // Confirmation-gated Workspace mutations
@@ -699,15 +836,26 @@ export default function WorkspaceHub({
               Creates an institutional briefing Google Doc with Critical Fact-Checking &amp; Strategic Recommendation sections.
             </p>
           </div>
-          <button
-            type="button"
-            disabled={!accessToken}
-            onClick={requestSaveBriefingDoc}
-            className="mt-4 inline-flex items-center justify-center gap-2 rounded-lg border border-[#D4A017]/40 bg-[#D4A017]/10 px-4 py-2 text-xs font-semibold text-[#D4A017] hover:bg-[#D4A017]/20 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Save Briefing Doc to Drive
-          </button>
+          <div className="mt-4 flex flex-col gap-2">
+            <button
+              type="button"
+              disabled={!accessToken}
+              onClick={requestSaveBriefingDoc}
+              className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#D4A017]/40 bg-[#D4A017]/10 px-4 py-2 text-xs font-semibold text-[#D4A017] hover:bg-[#D4A017]/20 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Save Briefing Doc to Drive
+            </button>
+            <button
+              type="button"
+              disabled={isExportingPdf}
+              onClick={onExportPdf}
+              className="inline-flex items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-white hover:bg-white/10 cursor-pointer disabled:opacity-50"
+            >
+              <FileDown className="h-3.5 w-3.5 text-[#D4A017]" />
+              {isExportingPdf ? 'Generating PDF...' : 'Export Briefing PDF'}
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-col justify-between rounded-xl border border-white/10 bg-[#050A15] p-5">
@@ -753,6 +901,134 @@ export default function WorkspaceHub({
             Create Intake Form
           </button>
         </div>
+      </div>
+
+      {/* Clinician Registry CSV Importer */}
+      <div className="rounded-xl border border-white/10 bg-[#050A15] p-6 space-y-5">
+        <div className="flex flex-col gap-3 border-b border-white/10 pb-4 md:flex-row md:items-center md:justify-between">
+          <div>
+            <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-[#00F5FF]">
+              <Users className="h-4 w-4" />
+              Clinician Registry CSV Import · Active Records: {clinicianCount}
+            </div>
+            <h3 className="mt-1 text-base font-semibold text-white">
+              Parse &amp; Synchronize Verified Clinician Records
+            </h3>
+            <p className="mt-1 text-xs text-slate-400">
+              Upload a local CSV file or import a CSV directly from Google Drive (columns: id, name, spec, ver, sessions, status, advanced).
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleDownloadCsvTemplate}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-white/5 cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5" />
+              CSV Template
+            </button>
+            <label className="inline-flex items-center gap-1.5 rounded-lg bg-[#00F5FF]/15 border border-[#00F5FF]/40 px-3.5 py-2 text-xs font-semibold text-[#00F5FF] hover:bg-[#00F5FF]/25 cursor-pointer">
+              <Upload className="h-3.5 w-3.5" />
+              {loadingCsvDrive ? 'Loading...' : 'Upload CSV File'}
+              <input
+                type="file"
+                accept=".csv,text/csv"
+                onChange={handleLocalCsvUpload}
+                className="sr-only"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={onOpenRegistry}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-2 text-xs font-medium text-white hover:bg-white/5 cursor-pointer"
+            >
+              View Registry
+            </button>
+          </div>
+        </div>
+
+        {csvErrors.length > 0 && (
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200 space-y-1">
+            <div className="font-semibold">Validation Notes ({csvErrors.length})</div>
+            {csvErrors.slice(0, 4).map((err, i) => (
+              <div key={i} className="font-mono text-[11px]">
+                • {err}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {csvRecords.length > 0 && (
+          <div className="space-y-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="text-xs font-mono text-slate-300">
+                Source: <span className="text-white">{csvSourceName}</span> · Parsed{' '}
+                <span className="text-emerald-400">{csvRecords.length}</span> of {csvTotalRows} rows
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-lg border border-white/15 p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setCsvImportMode('merge')}
+                    className={`rounded-md px-2.5 py-1 cursor-pointer ${
+                      csvImportMode === 'merge'
+                        ? 'bg-white/15 text-white font-medium'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Merge by ID
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCsvImportMode('replace')}
+                    className={`rounded-md px-2.5 py-1 cursor-pointer ${
+                      csvImportMode === 'replace'
+                        ? 'bg-red-500/20 text-red-300 font-medium'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Replace Registry
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleApplyCsvToRegistry}
+                  className="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-[#050A15] hover:bg-emerald-400 cursor-pointer"
+                >
+                  Apply {csvRecords.length} Record(s)
+                </button>
+              </div>
+            </div>
+
+            <div className="max-h-52 overflow-auto rounded-lg border border-white/10">
+              <table className="w-full text-left text-xs tabular-nums">
+                <thead className="border-b border-white/10 bg-white/5 text-[11px] font-mono uppercase text-slate-400">
+                  <tr>
+                    <th className="px-3 py-2">ID</th>
+                    <th className="px-3 py-2">Name</th>
+                    <th className="px-3 py-2">Specialization</th>
+                    <th className="px-3 py-2">Verification</th>
+                    <th className="px-3 py-2">Sessions</th>
+                    <th className="px-3 py-2">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5 text-slate-300">
+                  {csvRecords.slice(0, 15).map((rec) => (
+                    <tr key={rec.id}>
+                      <td className="px-3 py-2 font-mono text-white">{rec.id}</td>
+                      <td className="px-3 py-2 text-white">{rec.name}</td>
+                      <td className="px-3 py-2">{rec.spec}</td>
+                      <td className="px-3 py-2 font-mono text-emerald-300">{rec.ver}</td>
+                      <td className="px-3 py-2 font-mono">{rec.sessions.toLocaleString()}</td>
+                      <td className="px-3 py-2 font-mono">{rec.status}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Drive Explorer + Sheets Inspector + Forms Reader */}
@@ -805,6 +1081,9 @@ export default function WorkspaceHub({
               driveFiles.map((file) => {
                 const isSheet = file.mimeType === 'application/vnd.google-apps.spreadsheet';
                 const isForm = file.mimeType === 'application/vnd.google-apps.form';
+                const isCsv =
+                  file.mimeType === 'text/csv' ||
+                  file.name.toLowerCase().endsWith('.csv');
                 return (
                   <div
                     key={file.id}
@@ -813,11 +1092,20 @@ export default function WorkspaceHub({
                     <div className="min-w-0 flex-1">
                       <div className="truncate font-medium text-white">{file.name}</div>
                       <div className="truncate font-mono text-[11px] text-slate-500">
-                        {isSheet ? 'Spreadsheet' : isForm ? 'Google Form' : file.mimeType}
+                        {isSheet ? 'Spreadsheet' : isForm ? 'Google Form' : isCsv ? 'CSV Dataset' : file.mimeType}
                         {file.modifiedTime ? ` · ${file.modifiedTime.slice(0, 10)}` : ''}
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
+                      {isCsv && (
+                        <button
+                          type="button"
+                          onClick={() => loadDriveCsv(file.id, file.name)}
+                          className="rounded border border-[#00F5FF]/30 px-2 py-1 text-[11px] font-medium text-[#00F5FF] hover:bg-[#00F5FF]/10 cursor-pointer"
+                        >
+                          Import CSV
+                        </button>
+                      )}
                       {isSheet && (
                         <button
                           type="button"

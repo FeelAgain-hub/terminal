@@ -20,7 +20,8 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { FormattedValue } from '@/components/FormattedValue';
 import { FlipNumber } from '@/components/FlipNumber';
-import { INITIAL_TRANSACTIONS, INITIAL_CLINICIANS, SYMPTOM_DATA, OUTCOME_TREND } from '@/lib/data';
+import { INITIAL_TRANSACTIONS, INITIAL_CLINICIANS, SYMPTOM_DATA, OUTCOME_TREND, type Clinician } from '@/lib/data';
+import { exportBriefingToPdf } from '@/lib/briefing-pdf';
 import { OutcomesCharts, FundingPieChart } from '@/components/Charts';
 import ClinicianRegistry from '@/components/Registry';
 import ExecutiveBriefing from '@/components/ExecutiveBriefing';
@@ -165,7 +166,22 @@ export default function Page() {
   });
 
   const [transactions, setTransactions] = useState(INITIAL_TRANSACTIONS);
-  const [clinicians] = useState(INITIAL_CLINICIANS);
+  const [clinicians, setClinicians] = useState<Clinician[]>(INITIAL_CLINICIANS);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+
+  const handleImportClinicians = useCallback((records: Clinician[], mode: 'merge' | 'replace') => {
+    if (mode === 'replace') {
+      setClinicians(records);
+      return;
+    }
+    setClinicians((prev) => {
+      const byId = new Map(prev.map((c) => [c.id, c]));
+      for (const rec of records) {
+        byId.set(rec.id, rec);
+      }
+      return Array.from(byId.values());
+    });
+  }, []);
 
   // Animate Metrics
   useEffect(() => {
@@ -302,6 +318,15 @@ export default function Page() {
     ].join('\n');
   }, [simulationResults, calcMixedRate, calcPsychologists]);
 
+  const handleExportBriefingPdf = useCallback(async () => {
+    setIsExportingPdf(true);
+    try {
+      await exportBriefingToPdf(briefingMarkdown);
+    } finally {
+      setIsExportingPdf(false);
+    }
+  }, [briefingMarkdown]);
+
   return (
     <div className="min-h-screen bg-[#0F2B46] text-slate-300 font-sans selection:bg-[#D4A017] selection:text-[#0F2B46]">
       <div className="h-screen flex flex-col bg-[#0F2B46]">
@@ -408,6 +433,8 @@ export default function Page() {
                   onOpenWorkspace={() => setActiveModule('workspace')}
                   onOpenCalculator={() => setActiveModule('funds')}
                   onOpenMatrix={() => setActiveModule('nbu')}
+                  onExportPdf={handleExportBriefingPdf}
+                  isExportingPdf={isExportingPdf}
                 />
               )}
 
@@ -426,6 +453,11 @@ export default function Page() {
                     mixedRate: calcMixedRate,
                   }}
                   briefingMarkdown={briefingMarkdown}
+                  clinicianCount={clinicians.length}
+                  onImportClinicians={handleImportClinicians}
+                  onOpenRegistry={() => setActiveModule('registry')}
+                  onExportPdf={handleExportBriefingPdf}
+                  isExportingPdf={isExportingPdf}
                 />
               )}
 
