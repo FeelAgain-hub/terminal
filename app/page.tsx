@@ -400,20 +400,23 @@ export default function Page() {
           </aside>
 
           {/* Mobile Nav - Visible only on small screens */}
-          <div className="md:hidden fixed bottom-0 left-0 right-0 bg-[#050A15] border-t border-white/10 z-50 flex justify-around p-2">
+          <div className="md:hidden fixed bottom-0 left-0 right-0 bg-[#050A15] border-t border-white/10 z-50 flex justify-around gap-1 overflow-x-auto px-2 py-2">
             {[
-              { id: 'executive', icon: FileText },
-              { id: 'workspace', icon: FileSpreadsheet },
-              { id: 'nbu', icon: Landmark },
-              { id: 'funds', icon: Wallet },
-              { id: 'overview', icon: LayoutDashboard },
-              { id: 'registry', icon: Users },
+              { id: 'executive', icon: FileText, label: 'Executive Briefing' },
+              { id: 'workspace', icon: FileSpreadsheet, label: 'Workspace' },
+              { id: 'nbu', icon: Landmark, label: 'NBU' },
+              { id: 'funds', icon: Wallet, label: 'Funds' },
+              { id: 'overview', icon: LayoutDashboard, label: 'Overview' },
+              { id: 'registry', icon: Users, label: 'Registry' },
+              { id: 'outcomes', icon: Activity, label: 'Outcomes' },
+              { id: 'compliance', icon: ShieldCheck, label: 'Compliance' },
             ].map((mod) => (
               <button 
                 key={mod.id}
                 type="button"
+                aria-label={mod.label}
                 onClick={() => setActiveModule(mod.id as ModuleId)}
-                className={`p-2 rounded-lg transition-colors cursor-pointer ${
+                className={`p-2 rounded-lg shrink-0 transition-colors cursor-pointer ${
                   activeModule === mod.id ? 'text-[#D4A017] bg-[#D4A017]/10' : 'text-slate-500 hover:text-slate-300'
                 }`}
               >

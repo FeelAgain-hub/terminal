@@ -1,8 +1,9 @@
 'use client';
 
 import React from 'react';
-import { ShieldCheck } from 'lucide-react';
+import { Download, ShieldCheck } from 'lucide-react';
 import type { Clinician } from '@/lib/data';
+import { serializeCliniciansToCsv } from '@/lib/csv';
 
 interface RegistryProps {
   clinicians: Clinician[];
@@ -18,11 +19,25 @@ export default function ClinicianRegistry({ clinicians, searchQuery, setSearchQu
     c.spec.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
+  const handleExportCsv = () => {
+    if (filteredClinicians.length === 0) return;
+    const csvContent = serializeCliniciansToCsv(filteredClinicians);
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `feelagain-clinician-registry-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <h2 className="text-xl font-bold text-white uppercase tracking-widest">Реєстр Фахівців</h2>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <input 
             type="text" 
             placeholder="Пошук за ім'ям, ID або спеціалізацією..." 
@@ -30,13 +45,22 @@ export default function ClinicianRegistry({ clinicians, searchQuery, setSearchQu
             onChange={(e) => setSearchQuery(e.target.value)}
             className="bg-white/5 border border-white/10 rounded-md px-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#F59E0B]/50 hover:border-white/20 w-64 transition-all duration-200" 
           />
-          <div className="flex items-center gap-2 px-3 py-1.5 border border-white/10 rounded-md bg-white/5 text-[10px] font-mono text-slate-500">
+          <div className="flex items-center gap-2 px-3 py-1.5 border border-white/10 rounded-md bg-white/5 text-[10px] font-mono text-slate-400 tabular-nums">
             ЗНАЙДЕНО: <span className="text-[#F59E0B]">{filteredClinicians.length}</span>
           </div>
+          <button
+            type="button"
+            disabled={filteredClinicians.length === 0}
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#00F5FF]/35 bg-[#00F5FF]/10 px-3 py-1.5 text-xs font-semibold text-[#00F5FF] hover:bg-[#00F5FF]/20 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export as CSV
+          </button>
         </div>
       </div>
       <div className="bg-[#050A15] border border-white/10 rounded-xl overflow-hidden">
-        <table className="w-full text-left text-sm">
+        <table className="w-full text-left text-sm tabular-nums">
           <thead className="text-xs text-slate-500 uppercase tracking-widest bg-white/5">
             <tr>
               <th className="px-6 py-3 font-medium">Фахівець</th>
@@ -48,7 +72,7 @@ export default function ClinicianRegistry({ clinicians, searchQuery, setSearchQu
           </thead>
           <tbody className="divide-y divide-white/5">
             {filteredClinicians.map((clinician) => (
-              <tr key={clinician.id} className="hover:bg-white/10 transition-all duration-200 cursor-default border-l-2 border-transparent hover:border-[#F59E0B]/30">
+              <tr key={clinician.id} className="hover:bg-white/10 transition-all duration-200 cursor-default">
                 <td className="px-6 py-4">
                   <div className="flex items-center gap-2">
                     <div className="text-white font-medium">{clinician.name}</div>

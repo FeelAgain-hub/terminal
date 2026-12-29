@@ -163,3 +163,29 @@ export function parseClinicianCsv(csvText: string): CsvParseResult {
     totalRows: rows.length - 1,
   };
 }
+
+function escapeCsvCell(raw: string | number | boolean | undefined): string {
+  const str = String(raw ?? '');
+  const formulaSafe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  if (/[",\r\n]/.test(formulaSafe)) {
+    return `"${formulaSafe.replace(/"/g, '""')}"`;
+  }
+  return formulaSafe;
+}
+
+export function serializeCliniciansToCsv(clinicians: Clinician[]): string {
+  const header = 'id,name,spec,ver,sessions,status,advanced';
+  const rows = clinicians.map((c) =>
+    [
+      escapeCsvCell(c.id),
+      escapeCsvCell(c.name),
+      escapeCsvCell(c.spec),
+      escapeCsvCell(c.ver),
+      escapeCsvCell(c.sessions),
+      escapeCsvCell(c.status),
+      escapeCsvCell(Boolean(c.advanced)),
+    ].join(',')
+  );
+  return [header, ...rows].join('\r\n');
+}
+
